@@ -18,21 +18,17 @@ class TextFixerApp:
         self.root.title("NCTR Pro - 苹果风格中文变形自适应修复工具")
         self.root.configure(bg="#161617") # 苹果深空灰
 
-        # 自适应高分屏初始窗口尺寸 (调大比例，并在大屏幕下自动居中)
+        # 自适应高分屏初始窗口尺寸 (设定占屏幕 74% 宽和 70% 高 the 舒适窗口，并在大屏幕下自动居中)
         try:
             screen_w = self.root.winfo_screenwidth()
             screen_h = self.root.winfo_screenheight()
-            win_w = 1500
-            win_h = 960
-            if screen_w < win_w:
-                win_w = int(screen_w * 0.9)
-            if screen_h < win_h:
-                win_h = int(screen_h * 0.9)
+            win_w = int(screen_w * 0.74)
+            win_h = int(screen_h * 0.70)
             start_x = int((screen_w - win_w) / 2)
             start_y = int((screen_h - win_h) / 2)
             self.root.geometry(f"{win_w}x{win_h}+{start_x}+{start_y}")
         except Exception:
-            self.root.geometry("1500x960")
+            self.root.geometry("1200x800")
         
         # 获取系统 DPI 缩放比例，以便对所有的自定义 UI 物理像素进行无缝自适应 (使用原生 Windows API 更准确)
         try:
@@ -509,7 +505,7 @@ class TextFixerApp:
             
             # 基础对齐：直接拉伸至优化图尺寸
             h, w = self.img_opt.shape[:2]
-            self.img_orig_aligned = cv2.resize(self.img_orig, (w, h), interpolation=cv2.INTER_CUBIC)
+            self.img_orig_aligned = cv2.resize(self.img_orig, (w, h), interpolation=cv2.INTER_LINEAR)
             self.blocks.clear()
             self.active_block_idx = -1
             self.update_block_list_ui()
@@ -600,7 +596,7 @@ class TextFixerApp:
             # 计算全局透视对齐图
             warped = cv2.warpPerspective(self.img_orig, h_matrix, (w, h))
             # 生成作为备用的无黑边直接缩放原图
-            stretched = cv2.resize(self.img_orig, (w, h), interpolation=cv2.INTER_CUBIC)
+            stretched = cv2.resize(self.img_orig, (w, h), interpolation=cv2.INTER_LINEAR)
             
             # 使用二值化 Mask 自动查找 warped 透视变换后超出版布产生的纯黑色像素 (0,0,0)
             gray_warped = cv2.cvtColor(warped, cv2.COLOR_BGR2GRAY)
@@ -621,7 +617,7 @@ class TextFixerApp:
 
     def fallback_global_align(self, reason):
         h, w = self.img_opt.shape[:2]
-        self.img_orig_aligned = cv2.resize(self.img_orig, (w, h), interpolation=cv2.INTER_CUBIC)
+        self.img_orig_aligned = cv2.resize(self.img_orig, (w, h), interpolation=cv2.INTER_LINEAR)
         self.update_status(f"对齐回退：{reason}")
 
     # ----------------------------------------------------
@@ -634,7 +630,7 @@ class TextFixerApp:
         
         # 1. 恢复底图
         h, w = self.img_opt.shape[:2]
-        self.img_orig_aligned = cv2.resize(self.img_orig, (w, h), interpolation=cv2.INTER_CUBIC)
+        self.img_orig_aligned = cv2.resize(self.img_orig, (w, h), interpolation=cv2.INTER_LINEAR)
         
         # 2. 依次计算并贴上每个板块
         for idx, block in enumerate(self.blocks):
@@ -748,13 +744,13 @@ class TextFixerApp:
 
         h_opt, w_opt = self.img_opt.shape[:2]
         # 准备整张等比缩放的底片
-        stretched = cv2.resize(self.img_orig, (w_opt, h_opt), interpolation=cv2.INTER_CUBIC)
+        stretched = cv2.resize(self.img_orig, (w_opt, h_opt), interpolation=cv2.INTER_LINEAR)
 
         match_success = False
         aligned_patch = None
 
         if search_orig.size > 0:
-            search_orig_rescaled = cv2.resize(search_orig, (target_search_w, target_search_h), interpolation=cv2.INTER_CUBIC)
+            search_orig_rescaled = cv2.resize(search_orig, (target_search_w, target_search_h), interpolation=cv2.INTER_LINEAR)
             search_orig_rescaled_gray = cv2.cvtColor(search_orig_rescaled, cv2.COLOR_BGR2GRAY)
 
             # 1. 优先采用模板匹配计算刚性平移并进行变形拉伸匹配
@@ -1184,8 +1180,13 @@ class TextFixerApp:
         alpha = mask_blurred.astype(np.float32) / 255.0
         alpha = np.expand_dims(alpha, axis=2)
 
-        blended_patch = (disp_orig_patch.astype(np.float32) * alpha + 
-                         disp_opt_patch.astype(np.float32) * (1.0 - alpha))
+        # 转换至物理线性空间进行 Alpha 融合 (Gamma = 2.2)，对齐 Web 端的 GPU 渲染质感，消除灰暗过渡边缘
+        disp_orig_linear = np.power(disp_orig_patch.astype(np.float32) / 255.0, 2.2)
+        disp_opt_linear = np.power(disp_opt_patch.astype(np.float32) / 255.0, 2.2)
+        blended_linear = disp_orig_linear * alpha + disp_opt_linear * (1.0 - alpha)
+        
+        # 还原回非线性 sRGB 空间
+        blended_patch = np.power(blended_linear, 1.0 / 2.2) * 255.0
         blended_patch = np.clip(blended_patch, 0, 255).astype(np.uint8)
 
         # 写回全图低清缓存
@@ -1377,8 +1378,13 @@ class TextFixerApp:
             alpha = mask_blurred.astype(np.float32) / 255.0
             alpha = np.expand_dims(alpha, axis=2)
 
-            blended = (self.img_orig_aligned.astype(np.float32) * alpha + 
-                       self.img_opt.astype(np.float32) * (1.0 - alpha))
+            # 转换至物理线性空间进行 Alpha 融合 (Gamma = 2.2)，对齐 Web 端的 GPU 渲染质感，消除灰暗过渡边缘
+            orig_linear = np.power(self.img_orig_aligned.astype(np.float32) / 255.0, 2.2)
+            opt_linear = np.power(self.img_opt.astype(np.float32) / 255.0, 2.2)
+            blended_linear = orig_linear * alpha + opt_linear * (1.0 - alpha)
+            
+            # 还原回非线性 sRGB 空间
+            blended = np.power(blended_linear, 1.0 / 2.2) * 255.0
             blended = np.clip(blended, 0, 255).astype(np.uint8)
         else:
             blended = self.img_opt
@@ -1572,8 +1578,13 @@ class TextFixerApp:
         alpha = mask_blurred.astype(np.float32) / 255.0
         alpha = np.expand_dims(alpha, axis=2)
 
-        final_bgr = (self.img_orig_aligned.astype(np.float32) * alpha + 
-                     self.img_opt.astype(np.float32) * (1.0 - alpha))
+        # 转换至物理线性空间进行 Alpha 融合 (Gamma = 2.2)，对齐 Web 端的 GPU 渲染质感，消除灰暗过渡边缘
+        orig_linear = np.power(self.img_orig_aligned.astype(np.float32) / 255.0, 2.2)
+        opt_linear = np.power(self.img_opt.astype(np.float32) / 255.0, 2.2)
+        final_bgr_linear = orig_linear * alpha + opt_linear * (1.0 - alpha)
+        
+        # 还原回非线性 sRGB 空间
+        final_bgr = np.power(final_bgr_linear, 1.0 / 2.2) * 255.0
         final_bgr = np.clip(final_bgr, 0, 255).astype(np.uint8)
         
         # 使用 try-except 精准捕获写入异常，解决 numpy tofile 返回 None 导致的误报失败 bug
