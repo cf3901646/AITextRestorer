@@ -1,0 +1,12 @@
+numpy>=1.20.0
+opencv-python>=4.5.0
+pillow>=9.0.0
+typing_extensions>=4.0.0
+winocr>=0.0.10
+winrt-runtime>=3.0.0
+winrt-Windows.Foundation>=3.0.0
+winrt-Windows.Foundation.Collections>=3.0.0
+winrt-Windows.Globalization>=3.0.0
+winrt-Windows.Graphics.Imaging>=3.0.0
+winrt-Windows.Media.Ocr>=3.0.0
+winrt-Windows.Storage.Streams>=3.0.0
